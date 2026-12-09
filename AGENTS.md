@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Transport frontend architecture
+- Keep all demo transport entities and pure search/filter/assistant logic in `src/lib/transport.ts` so every page uses the same data.
+- Keep favourite state in the root provider and persist only validated route IDs in browser storage; this stage has no Cloud backend.
+- Use the `/routes` layout with an Outlet, its index for the directory, and `$routeId` for details so navigation remains typed.
+- Keep visual styling in global semantic tokens and shared transport styles; use the existing Button for actions.
+- Export the assignment-shaped records as projections of the canonical seed entities, and use a browser-local demo user identifier until real authentication exists.
+- Store departures with explicit weekdays and filter the details schedule by the selected weekday; static demo times never imply live arrival predictions.
