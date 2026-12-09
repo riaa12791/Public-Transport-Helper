@@ -1,36 +1,22 @@
-import { describe, expect, it } from 'vitest';
-import { routes, stops, routeStops, departures, weekdays, routeRecords, route_stops, departureRecords, favouriteRecords, validateJourney, findJourneys, filterRoutes, parseFavourites, toggleFavourite, assistantAnswer } from './transport';
-describe('Journey rules',()=>{
- it('rejects empty stops',()=>{expect(validateJourney('','vishram')).toBeTruthy();});
- it('rejects identical stops',()=>{expect(validateJourney('junction','junction')).toBeTruthy();});
- it('rejects invalid stops',()=>{expect(validateJourney('missing','junction')).toBeTruthy();});
- it('returns every matching direct route',()=>{expect(findJourneys('junction','bus-stand').map(j=>j.route.number)).toEqual(['MT-01','MT-02','MT-03']);});
- it('checks the order and never offers the outbound route in reverse',()=>{expect(findJourneys('vishram','junction')).toEqual([]);expect(findJourneys('prem-mandir','junction').map(j=>j.route.number)).toEqual(['MT-06']);});
- it('returns only the selected segment with proportional demo estimates',()=>{const journey=findJourneys('holi-gate','vishram')[0];expect(journey?.stops).toEqual(['holi-gate','dwarkadhish','vishram']);expect(journey?.fare).toBe(13);expect(journey?.duration).toBe(18);});
-});
-describe('Directory rules',()=>{
- it('searches route number',()=>{expect(filterRoutes('MT-03','All').map(r=>r.id)).toEqual(['mt-03']);});
- it('searches route name',()=>{expect(filterRoutes('campus','All').map(r=>r.id)).toEqual(['mt-03']);});
- it('searches stops',()=>{expect(filterRoutes('BSA College','All').map(r=>r.id)).toEqual(['mt-03']);});
- it('filters bus shuttle and express independently',()=>{for(const type of ['Bus','Shuttle','Express']){expect(filterRoutes('',type)).toHaveLength(2);expect(filterRoutes('',type).every(r=>r.type===type)).toBe(true);}});
- it('combines filters and returns zero for missing routes',()=>{expect(filterRoutes('campus','Bus')).toHaveLength(0);expect(filterRoutes('not a route','All')).toHaveLength(0);});
-});
-describe('Favourites rules',()=>{
- it('prevents duplicate favourites',()=>{expect(parseFavourites('["mt-01","mt-01"]')).toEqual(['mt-01']);});
- it('saves and removes a route',()=>{const saved=toggleFavourite([],'mt-01');expect(saved).toEqual(['mt-01']);expect(toggleFavourite(saved,'mt-01')).toEqual([]);});
- it('persists and restores IDs from browser storage',()=>{localStorage.setItem('test-favourites',JSON.stringify(['mt-02']));expect(parseFavourites(localStorage.getItem('test-favourites'))).toEqual(['mt-02']);localStorage.removeItem('test-favourites');});
- it('recovers from malformed or unknown stored data',()=>{expect(parseFavourites('{bad')).toEqual([]);expect(parseFavourites('["missing",null,3,"mt-01"]')).toEqual(['mt-01']);expect(toggleFavourite([],'missing')).toEqual([]);});
-});
-describe('Assistant and data',()=>{
- it('answers from the same route data',()=>{expect(assistantAnswer('Tell me about MT-01')).toContain('₹25');expect(assistantAnswer('Tell me about MT-01')).toContain('Mathura Junction');});
- it('suggests direct journeys in the correct direction',()=>{expect(assistantAnswer('Mathura Junction to Vishram Ghat')).toContain('MT-01');expect(assistantAnswer('Vishram Ghat to Mathura Junction')).toContain('No direct');});
- it('responds to student and fare questions',()=>{expect(assistantAnswer('Student routes')).toContain('MT-03');expect(assistantAnswer('What are the fares?')).toContain('₹40');});
- it('keeps seed references valid and stop sequences ordered',()=>{for(const route of routes){expect(route.stops.every(id=>stops.some(stop=>stop.id===id))).toBe(true);expect(routeStops.filter(rs=>rs.routeId===route.id).map(rs=>rs.sequence)).toEqual(route.stops.map((_,i)=>i));expect(departures.filter(d=>d.routeId===route.id && d.weekday==='Monday')).toHaveLength(6);}});
-});
-describe('PDF record requirements',()=>{
- it('stores a landmark for every stop',()=>{expect(stops).toHaveLength(10);expect(stops.every(stop=>stop.landmark.length>0)).toBe(true);});
- it('stores route labels and clearly fictional fare notes',()=>{expect(routeRecords[0]?.label).toBe('MT-01 · Mathura City Connect');expect(routeRecords[0]?.fare_note).toContain('₹25');expect(routeRecords.every(route=>route.fare_note.includes('fictional demo'))).toBe(true);});
- it('exports ordered route_id and stop_id records',()=>{expect(route_stops.filter(stop=>stop.route_id==='mt-01').map(stop=>stop.stop_id)).toEqual(['junction','bus-stand','holi-gate','dwarkadhish','vishram']);});
- it('stores static schedules for each weekday without duplicate times',()=>{expect(departureRecords).toHaveLength(252);for(const weekday of weekdays){expect(departureRecords.filter(d=>d.route_id==='mt-01' && d.weekday===weekday).map(d=>d.time)).toEqual(['07:00','09:00','11:00','13:00','15:00','17:00']);}});
- it('projects favourites as user_id and route_id without claiming real accounts',()=>{expect(favouriteRecords(['mt-01','mt-01','unknown'])).toEqual([{user_id:'browser-local-demo',route_id:'mt-01'}]);});
+import { describe,expect,it } from 'vitest';
+import { validateJourney,isToday,scheduledDepartures,formatTime,mentionedStops,filterRoutes,type TransportData } from './transport';
+import { mapRoute,mapRouteStop,mapJourney,readableError } from './supabase';
+const stops=[{id:'a',name:'Starting Stop',landmark:null},{id:'b',name:'Middle Stop',landmark:null},{id:'c',name:'Final Stop',landmark:null}];
+const points=[{route_id:'M1',stop_id:'a',sequence:1,minutes_from_start:0,fare_from_start:0},{route_id:'M1',stop_id:'b',sequence:2,minutes_from_start:7,fare_from_start:10},{route_id:'M1',stop_id:'c',sequence:3,minutes_from_start:12,fare_from_start:18}].map(mapRouteStop);
+const route=mapRoute({id:'M1',label:'Starting Stop → Final Stop',route_type:'bus',zone:'City',fare_note:'Demo fare',frequency_min:20},points);
+const data:TransportData={stops,routes:[route],routeStops:points,departures:[]};
+describe('Live transport rules',()=>{
+ it('rejects empty stops',()=>expect(validateJourney('','b',stops)).toBeTruthy());
+ it('rejects identical stops',()=>expect(validateJourney('a','a',stops)).toBeTruthy());
+ it('rejects unknown stops',()=>expect(validateJourney('a','unknown',stops)).toBeTruthy());
+ it('maps route ID as route number and derives only stored values',()=>{expect(route.number).toBe('M1');expect(route.type).toBe('Bus');expect(route.fare).toBe(18);expect(route.duration).toBe(12);expect(route.stops).toEqual(['a','b','c']);});
+ it('preserves absent fare and duration without inventing values',()=>{const empty=mapRoute({id:'S1',label:'Service',route_type:'shuttle',zone:null,fare_note:null,frequency_min:null},[]);expect(empty.fare).toBeNull();expect(empty.duration).toBeNull();});
+ it('uses RPC sequences inclusively and its exact fare and travel minutes',()=>{const result=mapJourney({route_id:'M1',label:route.name,route_type:'bus',from_seq:2,to_seq:3,travel_min:5,fare:8},data);expect(result.stops).toEqual(['b','c']);expect(result.fare).toBe(8);expect(result.duration).toBe(5);});
+ it('recognises the actual Daily weekday values',()=>{expect(isToday('Daily',new Date(2026,11,9))).toBe(true);});
+ it('recognises text, abbreviated and numeric weekdays',()=>{const wednesday=new Date(2026,11,9);expect(isToday('Wednesday',wednesday)).toBe(true);expect(isToday('Wed',wednesday)).toBe(true);expect(isToday(3,wednesday)).toBe(true);expect(isToday('Tuesday',wednesday)).toBe(false);});
+ it('prefers today and otherwise shows all labelled schedules',()=>{const departures=[{routeId:'M1',weekday:'Monday',time:'06:00:00'}];expect(scheduledDepartures(departures,'M1',new Date(2026,11,9))).toEqual({items:departures,fallback:true});expect(scheduledDepartures([...departures,{routeId:'M1',weekday:'Daily',time:'07:00:00'}],'M1',new Date(2026,11,9)).items).toHaveLength(1);});
+ it('keeps the existing departure display format',()=>expect(formatTime('06:40:00')).toBe('06:40'));
+ it('searches current database route numbers names and stops',()=>{expect(filterRoutes('M1','All',data)).toHaveLength(1);expect(filterRoutes('Middle Stop','Bus',data)).toHaveLength(1);expect(filterRoutes('Middle Stop','Express',data)).toHaveLength(0);});
+ it('preserves typed question stop order for the RPC',()=>expect(mentionedStops('Final Stop to Starting Stop',stops).map(s=>s.id)).toEqual(['c','a']));
+ it('includes full backend error details hint and code',()=>expect(readableError({message:'Denied',details:'Policy detail',hint:'Permission hint',code:'42501'})).toBe('message: Denied\ndetails: Policy detail\nhint: Permission hint\ncode: 42501'));
 });

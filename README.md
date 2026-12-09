@@ -1,10 +1,8 @@
 # Public Transport Helper — Mathura
 
-A frontend-only demo for students and visitors: journey planning, route directory, ordered route details, saved favourites and a clearly labelled rule-based assistant. All routes, fares, durations, frequencies and times are **fictional**, not verified transport services. The welcome-page image is an AI-generated Mathura-inspired illustration.
+The existing blue-and-white frontend now reads the owner's existing transport backend. Layouts, styles, pages, routes and the DEMO assistant label are preserved. Database content is demo transport information, not a verified real-world service.
 
 ## Setup
-
-Requires Bun and a current Node.js runtime.
 
 ```sh
 bun install
@@ -13,81 +11,53 @@ bun run test
 bun run build
 ```
 
-Lovable runs the preview and deployment checks automatically. Publish through Lovable when ready; no API keys, database or external accounts are required.
+Lovable runs its deployment checks automatically. The existing URL and **publishable** key are configured in `src/lib/supabase.ts`, as requested. No secret/service-role key, Lovable Cloud provisioning, SQL changes or new backend is used. Publishing was declined; no live deployment URL was created.
 
-## Pages
+## Data and permissions
 
-- `/`: introduction, quick journey search, popular connections and three-step guide.
-- `/plan`: validated stop selection, swap/clear, all direction-correct direct journeys, segment estimates and sample origin times.
-- `/routes`: route number/name/stop search with Bus, Shuttle and Express filters.
-- `/routes/$routeId`: ordered stop timeline, full-route demo fare/duration and sample departures. Unknown IDs show an unavailable state.
-- `/saved`: browser-local favourites and empty/loading states.
-- The demo assistant is available on every page; suggested questions and typed questions use the same seed data. No live AI calls.
+All hard-coded transport records were removed. `src/lib/supabase.ts` contains typed queries and one mapper for:
 
-## Seed data and calculations
+- `stops(id,name,landmark)`
+- `routes(id,label,route_type,zone,fare_note,frequency_min)`
+- `route_stops(route_id,stop_id,sequence,minutes_from_start,fare_from_start)`
+- `departures(route_id,weekday,time)`
+- `favourites(route_id)`
 
-`src/lib/transport.ts` is the single source for 10 stops, 6 routes, ordered `routeStops` and 36 sample `departures`. MT-01 City Connect, MT-02 Vrindavan Express, MT-03 Campus Shuttle, MT-04 Temple Trail, MT-05 Vrindavan Local and MT-06 Mathura Return are illustrative services only. No seeding happens on page load.
+The route number is the actual `routes.id` (for example M1). Ordered cumulative route-stop fare/time fields determine full-route values; absent values remain absent rather than being invented. Route type and display name come from `route_type` and `label`. No manual seed/import is needed: the existing tables already contain data. No schema, policy, function or migration was created or changed.
 
-A direct match requires the starting stop to precede the destination in a route's ordered stops. The journey segment includes both endpoints. Segment fare and duration are rounded-up proportional fractions of full-route demo estimates. Sample departure times refer to the origin, not boarding-time predictions at intermediate stops. Frequency is an illustrative property, not an inferred schedule.
+React Query owns shared route data and favourites, including loading and full readable error states. The transport provider is browser-enabled after hydration; no server credentials or protected SSR calls are involved.
 
-## Storage and permissions
+## Journey search
 
-Favourites persist as a deduplicated array of valid route IDs under `mathura-transport-favourites` in localStorage. The shared provider updates immediately and listens for other-tab changes. Malformed data is safely ignored. If storage is disabled, favourites work for the visit and a warning is shown. No login, geolocation permission, cloud backend, analytics tracking or private key is required. Data remains on the browser; clearing site storage removes favourites. Google Fonts is requested for typography.
+Empty, identical and unknown stop selections are rejected. Valid selections call `direct_routes` with `{ from_stop, to_stop }`. The RPC owns matching and direction: the client does not recalculate direct routes. Result stop sequences are taken inclusively from the already-loaded route_stops and joined to loaded stops. The RPC's `fare` and `travel_min` are displayed directly.
 
-## Testing
+The inspected departure weekday field contains `Daily`. The app supports Daily, full/abbreviated weekday names and numeric values (0–6, with 7 as Sunday). It displays today's static origin departures first, or all stored departures with weekday labels if today has none. Display times stay HH:MM. There are no invented intermediate arrival predictions.
 
-Automated tests cover empty/identical/invalid selections, all direct matches, direction, selected segments and estimates, route number/name/stop search, type filters, empty results, duplicate prevention, saving/removing, stored-data restoration, malformed storage, assistant responses and seed integrity. The routing smoke test checks `/`.
+**Return-route note:** the existing database contains reverse services. Mathura Junction → Old Bus Stand returns E1 and M1; Old Bus Stand → Mathura Junction correctly returns E1R and M1R. Reversal must not be forced to show no routes when the RPC returns valid return services. GLA University ↔ Vishram Ghat is a verified no-direct-route pair in both directions.
 
-Verified on December 9, 2026:
+## Saved routes
 
-- **20 automated tests passed** across the transport rules and routing smoke tests.
-- Chromium verified empty/identical stop validation, swap, clear, direct results, no-route results, details and six sample departure labels.
-- Saved a route, opened favourites, refreshed, confirmed persistence, removed it and confirmed the empty state.
-- Verified all three type filters, stop search, no-match search and clear filters.
-- Verified suggested and typed assistant replies and invalid route handling.
-- Verified mobile navigation and absence of horizontal overflow on Home, Plan, Directory, Details and Saved at 390px; checked Home at 768px and desktop.
-- No browser page errors in the end-to-end check. Lovable's latest automatic deployment check reported `build OK`.
+On startup, getSession is checked and signInAnonymously is called when needed. The SDK persists its anonymous auth session (persistSession and autoRefreshToken enabled), but favourites themselves are **not** stored in localStorage. The app selects route_id from favourites, inserts only `{ route_id }` and deletes by route_id. The database supplies user_id and applies its existing permissions.
 
-These checks verify the fictional demo frontend, not real-world transport accuracy or an already published deployment.
+Save checks existing records before insertion, tolerates duplicate-key code 23505 as already saved, and deduplicates displayed IDs. Shared optimistic updates keep every page and the badge in sync, roll back on failure, and re-read the backend after mutations. Full backend errors (message, details, hint and code) appear inline and are logged. Requests are not silently swallowed.
 
-## Later integration
+## Assistant
 
-The typed transport entities and isolated pure domain functions can be backed by a future database without changing page contracts. No backend is implemented at this stage.
+The unchanged DEMO assistant is rule-based, with no AI API. It answers from the same loaded records and calls direct_routes for two-stop questions. It uses database IDs, labels, route types, fare notes, cumulative fare values, frequency, stops and stored departures only. Suggested route questions use a current route ID instead of the removed MT-01 fixture.
 
-## Super 300 assignment alignment
+## Verified results — December 9, 2026
 
-Objective: provide a curated local route directory and simple stop-to-stop suggestions with clearly labelled static schedules. The four required pages are present, alongside a welcome page. The assistive feature is a **labelled rule-based mock**, not an API.
+- **14 automated tests passed**: validation, field mapping, absent values, exact RPC estimates and inclusive sequence, actual Daily weekdays, text/numeric weekdays, fallback schedules, HH:MM display, filtering, assistant stop order and full error messages, plus route smoke testing.
+- Chromium loaded **16 stops and 12 routes** from the real backend.
+- Valid pair Mathura Junction → Old Bus Stand returned **E1 and M1**, with RPC fares ₹15 and ₹14.
+- Reverse pair returned **E1R and M1R**, not incorrect outbound matches. GLA University ↔ Vishram Ghat returned no direct routes in both directions.
+- Identical stops displayed the existing validation message.
+- M1 details displayed five ordered stops, stored landmarks and all six Daily departures starting at **06:40**.
+- Anonymous sign-in and save/remove requests succeeded. Favourites survived refresh, showed one card rather than duplicates, and removal restored the empty state.
+- Assistant answered a real two-stop RPC question and an M1 route question including stored departures.
+- No page errors or console errors in the successful real-backend browser run.
+- A deliberately failed save showed the full message/details/hint/code, logged the expected test error, and rolled the optimistic favourite back; a fresh reload confirmed it was not saved.
+- All five existing pages were checked at 390px with no horizontal overflow; no styles were changed for the live-data integration.
+- Lovable's latest automatic check reported **build OK**.
 
-### Required records
-
-| Assignment record | Frontend source | Notes |
-| --- | --- | --- |
-| `stops(id,name,landmark)` | `stops` | 10 fictional demo boarding descriptions; not verified boarding locations. |
-| `routes(id,label,fare_note)` | `routeRecords` | Derived from the canonical routes; full-route and segment fares are fictional. |
-| `route_stops(route_id,stop_id,sequence)` | `route_stops` | Ordered, zero-based sequence; derived from the same stop arrays. |
-| `departures(route_id,weekday,time)` | `departureRecords` | 252 static entries: six routes × seven days × six times. |
-| `favourites(user_id,route_id)` | `favouriteRecords(ids)` | Derived from browser storage; `browser-local-demo` is not an authenticated user. |
-
-Seed instruction: import these exports from `src/lib/transport.ts`; no database migration, manual import or runtime seeding is needed for the current frontend. Route Details supports weekday selection. All seven days deliberately share the same fictional six-time schedule for simplicity.
-
-### Six completed acceptance test results
-
-| # | Acceptance scenario | Result |
-| --- | --- | --- |
-| 1 | Empty, identical and invalid journey stops are rejected. | PASS — automated validation tests; empty and identical inputs also exercised in Chromium. |
-| 2 | Mathura Junction → Vishram Ghat finds MT-01; reverse direction does not incorrectly match it. | PASS — automated direction tests and browser direct/no-route flows. |
-| 3 | Route number, name and stop search combine with Bus/Shuttle/Express filters; clear resets six routes. | PASS — automated search/filter tests and browser searches/filter/reset. |
-| 4 | Details show ordered stops, landmarks, fictional fare notes and six static times per weekday. | PASS — record tests and browser details/weekday verification. |
-| 5 | Save, refresh, remove and malformed/duplicate favourites behave correctly. | PASS — storage tests and browser refresh/removal, including details-page actions. |
-| 6 | Labelled mock assistant answers route, student and ordered-journey questions from seed data. | PASS — automated assistant tests and browser suggested/typed questions. |
-
-### Viva demo script
-
-1. Open Plan Journey and explain the fictional demo data notice.
-2. Select Mathura Junction and Vishram Ghat, then Find routes.
-3. Show MT-01 and its ordered segment. Explain `startIndex >= 0 && endIndex > startIndex`.
-4. Open details, read the landmarks and select a different weekday. Explain static origin schedules, not live arrivals.
-5. Save MT-01; open Saved Routes, refresh and show it persists; remove it.
-6. Ask the DEMO assistant about MT-01 and explain that deterministic rules use the same data, not an AI API.
-
-The earlier brief explicitly defers a backend. The assignment's backend step is therefore not implemented unless that scope is changed; there are no accounts or server-stored favourites. Publishing and final screenshots are separate submission steps.
+No claim is made that database demo routes are real-world accurate. Old fictional-seed screenshots/videos are superseded by this live-data version. No production URL was created because publishing was declined.

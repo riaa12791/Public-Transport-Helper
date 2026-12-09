@@ -1,11 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { STORAGE_KEY, parseFavourites, toggleFavourite } from '@/lib/transport';
-interface FavouritesContext { ids: string[]; toggle: (id: string) => void; ready: boolean; notice: string }
-const Context = createContext<FavouritesContext>({ ids: [], toggle: () => {}, ready: false, notice: '' });
-export function FavouritesProvider({ children }: { children: ReactNode }) {
-  const [ids, setIds] = useState<string[]>([]); const [ready, setReady] = useState(false); const [notice, setNotice] = useState('');
-  useEffect(() => { try { setIds(parseFavourites(localStorage.getItem(STORAGE_KEY))); } catch { setNotice('Browser storage is unavailable. Saved routes will last only for this visit.'); } setReady(true); const sync = (event: StorageEvent) => { if (event.key === STORAGE_KEY) setIds(parseFavourites(event.newValue)); }; window.addEventListener('storage', sync); return () => window.removeEventListener('storage', sync); }, []);
-  const toggle = (id: string) => { const next = toggleFavourite(ids, id); setIds(next); try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); setNotice(next.includes(id) ? 'Route saved to your favourites.' : 'Route removed from your favourites.'); } catch { setNotice('Route updated for this visit. Your browser could not save it.'); } };
-  return <Context.Provider value={{ ids, toggle, ready, notice }}>{children}</Context.Provider>;
-}
-export const useFavourites = () => useContext(Context);
+import { createContext,useContext,useState,type ReactNode } from 'react';
+import { useQuery,useMutation,useQueryClient } from '@tanstack/react-query';
+import { useHydrated } from '@tanstack/react-router';
+import { getFavourites,saveFavourite,removeFavourite,readableError } from '@/lib/supabase';
+interface FavouritesContext{ids:string[];toggle:(id:string)=>void;ready:boolean;notice:string;error:string;pendingIds:string[]}
+const Context=createContext<FavouritesContext>({ids:[],toggle:()=>{},ready:false,notice:'',error:'',pendingIds:[]});
+export function FavouritesProvider({children}:{children:ReactNode}){const hydrated=useHydrated();const client=useQueryClient();const [notice,setNotice]=useState('');const [mutationError,setMutationError]=useState('');const query=useQuery({queryKey:['favourites'],queryFn:getFavourites,enabled:hydrated,retry:false});const mutation=useMutation({mutationFn:async({id,remove}:{id:string;remove:boolean})=>{if(remove)await removeFavourite(id);else await saveFavourite(id);},onMutate:async({id,remove})=>{await client.cancelQueries({queryKey:['favourites']});const previous=client.getQueryData<string[]>(['favourites'])??[];client.setQueryData(['favourites'],remove?previous.filter(value=>value!==id):[...new Set([...previous,id])]);setMutationError('');return {previous};},onError:(error,_variables,context)=>{client.setQueryData(['favourites'],context?.previous??[]);setMutationError(readableError(error));setNotice('');},onSuccess:(_data,{remove})=>setNotice(remove?'Route removed from your favourites.':'Route saved to your favourites.'),onSettled:()=>client.invalidateQueries({queryKey:['favourites']})});const ids=query.data??[];const toggle=(id:string)=>{if(mutation.isPending)return;mutation.mutate({id,remove:ids.includes(id)});};return <Context.Provider value={{ids,toggle,ready:query.isSuccess&&!mutation.isPending,notice,error:mutationError||query.error?.message||'',pendingIds:mutation.isPending?[mutation.variables.id]:[]}}>{children}</Context.Provider>;}
+export const useFavourites=()=>useContext(Context);
